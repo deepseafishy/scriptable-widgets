@@ -33,7 +33,7 @@ const COLOR_SOON             = new Color("FFD60A", 1)
 const COLOR_EXPRESS          = new Color("FF453A", 1)
 const COLOR_EXPRESS_ESTIMATE = new Color("C98580", 1)
 
-// sizes, 160x160 in all: top band 20, three rows of 40, bottom band 20
+// sizes, 160x160 in all: top band 20 (updated), label band 20 (하행 / 상행), three rows of 40
 //   row  = left half 80x40 (line icon + station name) + right half 80x40 (one 40x40 cell per direction)
 //   cell = TRAINS_PER_CELL lines of time
 const SIZE_GRID  = new Size(160, 160)
@@ -48,11 +48,15 @@ const SIZE_NAME  = new Size(49, 40)
 // one size for every station name: the longest name has to fit its slot (a Hangul syllable is about 1em wide)
 const NAME_SIZE = Math.min(11, Math.floor(SIZE_NAME.width / Math.max(...STATIONS.map(name => name.length))))
 
+// the countdown and the "0" that pads it share this size, so they always match
+const TIME_SIZE = 10
+
 // fonts
 const FONT_UPDATED = Font.regularSystemFont(9)
+const FONT_LABEL   = Font.regularSystemFont(10)
 const FONT_BADGE   = Font.boldSystemFont(11)
 const FONT_NAME    = Font.semiboldSystemFont(NAME_SIZE)
-const FONT_TIME    = Font.semiboldMonospacedSystemFont(12)
+const FONT_TIME    = Font.semiboldMonospacedSystemFont(TIME_SIZE)
 const FONT_STATE   = Font.semiboldSystemFont(11)
 const FONT_MESSAGE = Font.mediumSystemFont(12)
 
@@ -215,7 +219,7 @@ function timeColor(train)
   return train.estimate ? COLOR_ESTIMATE : COLOR_TEXT
 }
 
-// the top and bottom bands: empty, or one line of small centered text
+// a 160x20 band: one line of small centered text, or empty
 function addBand(stack, text)
 {
   const stack_band = stack.addStack()
@@ -234,6 +238,31 @@ function addBand(stack, text)
   stack_band.addSpacer()
 }
 
+// the label band: blank above the left half, then one 40x20 label over each direction's cell
+function addLabels(stack)
+{
+  const stack_labels = stack.addStack()
+  stack_labels.size = SIZE_BAND
+  stack_labels.spacing = 0
+
+  const stack_blank = stack_labels.addStack()
+  stack_blank.size = new Size(SIZE_HALF.width, SIZE_BAND.height)
+
+  for (const direction of DIRECTIONS)
+  {
+    const stack_label = stack_labels.addStack()
+    stack_label.size = new Size(SIZE_CELL.width, SIZE_BAND.height)
+    stack_label.centerAlignContent()
+    stack_label.addSpacer()
+
+    const text_label = stack_label.addText(direction)
+    text_label.font = FONT_LABEL
+    text_label.textColor = COLOR_SUB
+
+    stack_label.addSpacer()
+  }
+}
+
 // one train: a countdown, or a short word, centered in its 40x20 line
 function addTime(stack, train)
 {
@@ -248,7 +277,7 @@ function addTime(stack, train)
   if (train.date != null)
   {
     const color = timeColor(train)
-    stack_line.addSpacer(2)
+    stack_line.addSpacer(1)
 
     // iOS writes the timer as 7:35 and cannot pad it, so a "0" in front makes it 07:35
     if (train.pad)
@@ -259,13 +288,13 @@ function addTime(stack, train)
     }
 
     // iOS keeps counting this down between refreshes (and up again once it passes)
+    // (no minimumScaleFactor: iOS then draws a timer smaller than the "0" in front of it)
     const date_time = stack_line.addDate(train.date)
     date_time.applyTimerStyle()
     date_time.font = FONT_TIME
     date_time.textColor = color
     date_time.leftAlignText()
     date_time.lineLimit = 1
-    date_time.minimumScaleFactor = 0.7
     stack_line.addSpacer()
   }
   else
@@ -407,15 +436,16 @@ async function buildSmallWidget()
 
   if (message != null)
   {
+    addBand(stack_grid, null)
     addMessage(stack_grid, message)
   }
   else
   {
+    addLabels(stack_grid)
+
     for (const station of stations)
       addStation(stack_grid, station)
   }
-
-  addBand(stack_grid, null)
 
   return widget
 }
