@@ -1,69 +1,64 @@
-// Seoul subway real-time arrivals (small widget)
+// Seoul subway real-time arrivals (small widget): next trains at several stations
 // API: realtimeStationArrival, Seoul Open Data Plaza (https://data.seoul.go.kr)
 
 // key issued by the Seoul Open Data Plaza ("sample" only answers for 서울 with 5 rows)
 const API_KEY = ""
 
-// station to show, spelled as the API expects (no trailing "역")
-const STATION = "노량진"
+// stations to show, spelled as the API expects (no trailing "역")
+const STATIONS = ["마곡나루", "등촌", "염창"]
 
-// optional filters, null = show everything
-//   LINE:      badge text from LINES below, e.g. "9"
-//   DIRECTION: "상행" | "하행" | "내선" | "외선" (line 2 uses 내선/외선)
-const LINE = null
-const DIRECTION = null
+// LINE:       badge text from LINE_NAMES below, e.g. "9" (null = every line, mixed together)
+// DIRECTIONS: one column each: "상행" | "하행" | "내선" | "외선" (line 2 uses 내선/외선)
+const LINE = "9"
+const DIRECTIONS = ["상행", "하행"]
 
-const MAX_ROWS = 4
+const TRAINS_PER_CELL = 2
 const REFRESH_SECONDS = 60
-const FETCH_ROWS = 40  // the API lists every line and direction at the station
-const MAX_AGE = 600    // seconds; older records are not used to correct arrival times
+const FETCH_ROWS = 40         // the API lists every line and direction at the station
+const MAX_AGE = 600           // seconds; older records are not used to correct arrival times
+const SECONDS_PER_STOP = 120  // the API often gives only "[N]번째 전역" (N stations away): N * this = estimate
 
 const API_URL = "http://swopenAPI.seoul.go.kr/api/subway"
 
 // colors
-const COLOR_BG      = new Color("242424", 1)
-const COLOR_TEXT    = new Color("FFFFFF", 1)
-const COLOR_SUB     = new Color("808080", 1)
-const COLOR_SOON    = new Color("FFD60A", 1)
-const COLOR_EXPRESS = new Color("FF453A", 1)
+const COLOR_BG       = new Color("242424", 1)
+const COLOR_TEXT     = new Color("FFFFFF", 1)
+const COLOR_SUB      = new Color("808080", 1)
+const COLOR_ESTIMATE = new Color("A0A0A0", 1)
+const COLOR_SOON     = new Color("FFD60A", 1)
+const COLOR_EXPRESS  = new Color("FF453A", 1)
 
 // fonts
-const FONT_STATION = Font.semiboldSystemFont(12)
-const FONT_BADGE   = Font.boldSystemFont(11)
-const FONT_TAG     = Font.boldSystemFont(10)
-const FONT_DEST    = Font.mediumSystemFont(13)
-const FONT_ARRIVAL = Font.boldSystemFont(14)
+const FONT_HEADER  = Font.regularSystemFont(9)
+const FONT_NAME    = Font.semiboldSystemFont(10)
+const FONT_TAG     = Font.boldSystemFont(8)
+const FONT_TIME    = Font.semiboldMonospacedSystemFont(12)
+const FONT_STATE   = Font.semiboldSystemFont(11)
 const FONT_MESSAGE = Font.mediumSystemFont(12)
 const FONT_UPDATED = Font.regularSystemFont(9)
 
-const SIZE_BADGE = new Size(18, 18)
+// sizes: name column + one cell per direction, each cell stacks TRAINS_PER_CELL times
+const ROW_HEIGHT  = 15
+const SIZE_HEADER = new Size(49, 12)
+const SIZE_NAME   = new Size(40, ROW_HEIGHT * TRAINS_PER_CELL)
+const SIZE_CELL   = new Size(49, ROW_HEIGHT * TRAINS_PER_CELL)
+const SIZE_TIME   = new Size(49, ROW_HEIGHT)
+const SIZE_TIMER  = new Size(38, ROW_HEIGHT)
 
 const DF_TIME = new DateFormatter()
 DF_TIME.dateFormat = "HH:mm"
 
-// subwayId used by the API -> badge text and color
-const LINES = {
-  "1001": { name: "1",  color: new Color("0052A4", 1) },
-  "1002": { name: "2",  color: new Color("00A84D", 1) },
-  "1003": { name: "3",  color: new Color("EF7C1C", 1) },
-  "1004": { name: "4",  color: new Color("00A5DE", 1) },
-  "1005": { name: "5",  color: new Color("996CAC", 1) },
-  "1006": { name: "6",  color: new Color("CD7C2F", 1) },
-  "1007": { name: "7",  color: new Color("747F00", 1) },
-  "1008": { name: "8",  color: new Color("E6186C", 1) },
-  "1009": { name: "9",  color: new Color("BDB092", 1) },
-  "1063": { name: "K",  color: new Color("77C4A3", 1) },  // Gyeongui-Jungang
-  "1065": { name: "A",  color: new Color("0090D2", 1) },  // Airport Railroad
-  "1067": { name: "G",  color: new Color("0C8E72", 1) },  // Gyeongchun
-  "1075": { name: "SU", color: new Color("F5A200", 1) },  // Suin-Bundang
-  "1077": { name: "S",  color: new Color("D4003B", 1) },  // Shinbundang
-  "1092": { name: "U",  color: new Color("B0CE18", 1) },  // Ui-Sinseol
+// subwayId used by the API -> line name
+//   K Gyeongui-Jungang, A Airport Railroad, G Gyeongchun, SU Suin-Bundang, S Shinbundang, U Ui-Sinseol
+const LINE_NAMES = {
+  "1001": "1",  "1002": "2",  "1003": "3",  "1004": "4",  "1005": "5",
+  "1006": "6",  "1007": "7",  "1008": "8",  "1009": "9",
+  "1063": "K",  "1065": "A",  "1067": "G",  "1075": "SU", "1077": "S", "1092": "U",
 }
-const LINE_OTHER = { name: "?", color: COLOR_SUB }
 
-async function fetchArrivals()
+async function fetchArrivals(station)
 {
-  const url = API_URL + "/" + API_KEY + "/json/realtimeStationArrival/0/" + FETCH_ROWS + "/" + encodeURIComponent(STATION)
+  const url = API_URL + "/" + API_KEY + "/json/realtimeStationArrival/0/" + FETCH_ROWS + "/" + encodeURIComponent(station)
   const req = new Request(url)
   req.timeoutInterval = 10
   const result = await req.loadJSON()
@@ -72,22 +67,19 @@ async function fetchArrivals()
   if (!Array.isArray(result.realtimeArrivalList))
   {
     const error = result.errorMessage || result
+    if (error.code == "INFO-200")  // no data
+      return []
     throw new Error(error.code || "bad response")
   }
 
   return result.realtimeArrivalList
 }
 
-// seconds until arrival if the API knows it, corrected for the age of the record
-function secondsToArrival(item, now)
+// seconds since the API generated this record (recptnDt, in KST); 0 if missing or implausible
+function recordAge(item, now)
 {
-  const seconds = parseInt(item.barvlDt)
-  if (!(seconds > 0))
-    return null
-
-  // recptnDt is when the record was generated, in KST
   const age = (now - new Date(String(item.recptnDt).replace(" ", "T") + "+09:00")) / 1000
-  return Math.max(0, seconds - (age > 0 && age < MAX_AGE ? age : 0))
+  return age > 0 && age < MAX_AGE ? age : 0
 }
 
 // stations between the train and this one, from arvlCd or arvlMsg2 ("[3]번째 전역 (신림)")
@@ -100,36 +92,49 @@ function stopsAway(item)
   return match ? parseInt(match[1]) : null
 }
 
-// text to show for the arrival, and a sort key in seconds
+// what to show for the arrival: a date to count down to, or a short text; order is a sort key in seconds
 function describeArrival(item, now)
 {
-  const seconds = secondsToArrival(item, now)
-  const stops = stopsAway(item)
-
+  // 0 entering, 1 arrived: the train is at the platform
   if (item.arvlCd == "0")
     return { text: "진입", order: 0 }
   if (item.arvlCd == "1")
     return { text: "도착", order: 0 }
-  if (seconds != null)
-    return { text: seconds < 60 ? "곧 도착" : Math.floor(seconds / 60) + "분", order: seconds }
-  if (stops != null)
-    return { text: stops + "역 전", order: stops * 120 }
 
-  // nothing usable: show the API's own message, sorted last
-  return { text: String(item.arvlMsg2 || "").split(" (")[0] || "-", order: 99999 }
+  const age = recordAge(item, now)
+  let seconds = parseInt(item.barvlDt)
+  let estimate = false
+
+  if (seconds > 0)
+  {
+    seconds -= age
+  }
+  else
+  {
+    const stops = stopsAway(item)
+    if (stops == null)  // nothing usable: show the API's own message, sorted last
+      return { text: String(item.arvlMsg2 || "").split(" (")[0] || "-", order: 99999 }
+
+    seconds = stops * SECONDS_PER_STOP - age
+    estimate = true
+  }
+
+  if (seconds <= 0)
+    return { text: "곧 도착", order: 0 }
+
+  return { date: new Date(now.getTime() + seconds * 1000), estimate: estimate, order: seconds }
 }
 
 function toTrain(item, now)
 {
   const arrival = describeArrival(item, now)
-  const kind = item.btrainSttus
 
   return {
-    line: LINES[item.subwayId] || LINE_OTHER,
     direction: item.updnLine,
-    dest: item.bstatnNm ? item.bstatnNm + "행" : "",
-    tag: kind && kind != "일반" ? (kind == "급행" ? "급" : kind) : "",
-    arrival: arrival.text,
+    express: item.btrainSttus == "급행",
+    text: arrival.text,
+    date: arrival.date,
+    estimate: arrival.estimate,
     order: arrival.order,
   }
 }
@@ -138,52 +143,123 @@ function pickTrains(items, now)
 {
   return items
     .filter(item => item.arvlCd != "2")  // already left this station
+    .filter(item => LINE == null || LINE_NAMES[item.subwayId] == LINE)
     .map(item => toTrain(item, now))
-    .filter(train => LINE == null || train.line.name == LINE)
-    .filter(train => DIRECTION == null || train.direction == DIRECTION)
     .sort((a, b) => a.order - b.order)
-    .slice(0, MAX_ROWS)
 }
 
-function addTrain(stack, train)
+async function loadStation(name, now)
+{
+  try
+  {
+    return { name: name, trains: pickTrains(await fetchArrivals(name), now), error: null }
+  }
+  catch (error)
+  {
+    return { name: name, trains: [], error: String(error.message) }
+  }
+}
+
+function addHeader(stack)
 {
   const stack_row = stack.addStack()
-  stack_row.centerAlignContent()
 
-  const stack_badge = stack_row.addStack()
-  stack_badge.size = SIZE_BADGE
-  stack_badge.cornerRadius = SIZE_BADGE.width / 2
-  stack_badge.backgroundColor = train.line.color
-  stack_badge.centerAlignContent()
+  // blank above the station names
+  const stack_blank = stack_row.addStack()
+  stack_blank.size = new Size(SIZE_NAME.width, SIZE_HEADER.height)
 
-  const text_badge = stack_badge.addText(train.line.name)
-  text_badge.font = FONT_BADGE
-  text_badge.textColor = COLOR_TEXT
-  text_badge.lineLimit = 1
-  text_badge.minimumScaleFactor = 0.6
-
-  stack_row.addSpacer(6)
-
-  if (train.tag != "")
+  for (const direction of DIRECTIONS)
   {
-    const text_tag = stack_row.addText(train.tag)
+    stack_row.addSpacer()
+
+    const stack_label = stack_row.addStack()
+    stack_label.size = SIZE_HEADER
+    stack_label.addSpacer()
+
+    const text_label = stack_label.addText(direction)
+    text_label.font = FONT_HEADER
+    text_label.textColor = COLOR_SUB
+  }
+}
+
+function addTime(stack, train)
+{
+  const stack_time = stack.addStack()
+  stack_time.size = SIZE_TIME
+  stack_time.centerAlignContent()
+  stack_time.addSpacer()
+
+  if (train == null)
+    return
+
+  if (train.express)
+  {
+    const text_tag = stack_time.addText("급")
     text_tag.font = FONT_TAG
     text_tag.textColor = COLOR_EXPRESS
-    stack_row.addSpacer(3)
+    stack_time.addSpacer(1)
   }
 
-  const text_dest = stack_row.addText(train.dest)
-  text_dest.font = FONT_DEST
-  text_dest.textColor = COLOR_TEXT
-  text_dest.lineLimit = 1
-  text_dest.minimumScaleFactor = 0.7
+  const stack_timer = stack_time.addStack()
+  stack_timer.size = SIZE_TIMER
+  stack_timer.centerAlignContent()
+  stack_timer.addSpacer()
 
-  stack_row.addSpacer()
+  if (train.date != null)
+  {
+    // iOS keeps counting this down between refreshes (and up again once it passes)
+    const date_timer = stack_timer.addDate(train.date)
+    date_timer.applyTimerStyle()
+    date_timer.font = FONT_TIME
+    date_timer.textColor = train.estimate ? COLOR_ESTIMATE : COLOR_TEXT
+    date_timer.rightAlignText()
+    date_timer.lineLimit = 1
+    date_timer.minimumScaleFactor = 0.7
+  }
+  else
+  {
+    const text_state = stack_timer.addText(train.text)
+    text_state.font = FONT_STATE
+    text_state.textColor = train.order < 60 ? COLOR_SOON : COLOR_SUB
+    text_state.lineLimit = 1
+    text_state.minimumScaleFactor = 0.7
+  }
+}
 
-  const text_arrival = stack_row.addText(train.arrival)
-  text_arrival.font = FONT_ARRIVAL
-  text_arrival.textColor = train.order < 60 ? COLOR_SOON : COLOR_TEXT
-  text_arrival.lineLimit = 1
+function addCell(stack, trains)
+{
+  const stack_cell = stack.addStack()
+  stack_cell.size = SIZE_CELL
+  stack_cell.layoutVertically()
+
+  for (let i = 0; i < TRAINS_PER_CELL; i++)
+  {
+    // a dash when the direction has no train at all
+    const none = i == 0 ? { text: "-", order: 99999 } : null
+    addTime(stack_cell, trains[i] || none)
+  }
+}
+
+function addStation(stack, station)
+{
+  const stack_row = stack.addStack()
+
+  const stack_name = stack_row.addStack()
+  stack_name.size = SIZE_NAME
+  stack_name.centerAlignContent()
+
+  const text_name = stack_name.addText(station.name)
+  text_name.font = FONT_NAME
+  text_name.textColor = COLOR_TEXT
+  text_name.lineLimit = 1
+  text_name.minimumScaleFactor = 0.8
+  stack_name.addSpacer()
+
+  for (const direction of DIRECTIONS)
+  {
+    stack_row.addSpacer()
+    addCell(stack_row, station.trains.filter(train => train.direction == direction).slice(0, TRAINS_PER_CELL))
+  }
 }
 
 function addMessage(stack, message)
@@ -204,12 +280,7 @@ async function buildSmallWidget()
 
   const now = new Date()
 
-  const text_station = widget.addText(STATION)
-  text_station.font = FONT_STATION
-  text_station.textColor = COLOR_SUB
-  widget.addSpacer(6)
-
-  let trains = []
+  let stations = []
   let message = null
   if (API_KEY == "")
   {
@@ -217,17 +288,12 @@ async function buildSmallWidget()
   }
   else
   {
-    try
-    {
-      trains = pickTrains(await fetchArrivals(), now)
-      if (trains.length == 0)
-        message = "No trains"
-    }
-    catch (error)
-    {
-      // INFO-200 is the API's "no data"
-      message = error.message == "INFO-200" ? "No trains" : "Can't load\n" + String(error.message).slice(0, 30)
-    }
+    stations = await Promise.all(STATIONS.map(name => loadStation(name, now)))
+
+    if (stations.every(station => station.error != null))
+      message = "Can't load\n" + stations[0].error.slice(0, 30)
+    else if (stations.every(station => station.trains.length == 0))
+      message = "No trains"
   }
 
   if (message != null)
@@ -236,11 +302,14 @@ async function buildSmallWidget()
   }
   else
   {
-    trains.forEach((train, i) =>
+    addHeader(widget)
+    widget.addSpacer(4)
+
+    stations.forEach((station, i) =>
     {
       if (i > 0)
-        widget.addSpacer(5)
-      addTrain(widget, train)
+        widget.addSpacer(6)
+      addStation(widget, station)
     })
   }
 
