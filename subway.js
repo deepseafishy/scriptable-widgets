@@ -12,6 +12,9 @@ const STATIONS = ["마곡나루", "등촌", "염창"]
 const LINE = "9"
 const DIRECTIONS = ["하행", "상행"]
 
+// directions to leave empty at a station: their cell stays, with nothing in it (not even a dash)
+const EMPTY_CELLS = { "마곡나루": ["하행"] }
+
 // a small widget has a single tap target, the whole widget: tapping it runs this Shortcut
 const REFRESH_SHORTCUT = "Refresh"
 
@@ -20,7 +23,7 @@ const REFRESH_SECONDS = 60
 const FETCH_ROWS = 40         // the API lists every line and direction at the station
 const MAX_AGE = 600           // seconds; older records are not used to correct arrival times
 const SECONDS_PER_STOP = 120  // the API often gives only "[N]번째 전역" (N stations away): N * this = estimate
-const ENTERING_SECONDS = 15   // at or below this a countdown is shown as "진입" instead
+const ENTERING_SECONDS = 15   // at or below this a train shows "진입" instead of its time
 
 const API_URL = "http://swopenAPI.seoul.go.kr/api/subway"
 
@@ -35,7 +38,7 @@ const COLOR_EXPRESS_ESTIMATE = new Color("C98580", 1)
 
 // sizes, 160x160 in all: top band 20 (updated), label band 20 (하행 / 상행), three rows of 40
 //   row  = left half 80x40 (line icon + station name) + right half 80x40 (one 40x40 cell per direction)
-//   cell = TRAINS_PER_CELL lines of time
+//   cell = TRAINS_PER_CELL lines, one train each (the time left)
 const SIZE_GRID  = new Size(160, 160)
 const SIZE_BAND  = new Size(160, 20)
 const SIZE_ROW   = new Size(160, 40)
@@ -48,16 +51,19 @@ const SIZE_NAME  = new Size(49, 40)
 // one size for every station name: the longest name has to fit its slot (a Hangul syllable is about 1em wide)
 const NAME_SIZE = Math.min(11, Math.floor(SIZE_NAME.width / Math.max(...STATIONS.map(name => name.length))))
 
-// the countdown and the "0" that pads it share this size, so they always match
+// the times left use this size
 const TIME_SIZE = 10
+
+// the 하행 / 상행 labels and the 진입 / 도착 words share this size
+const LABEL_SIZE = 10
 
 // fonts
 const FONT_UPDATED = Font.regularSystemFont(9)
-const FONT_LABEL   = Font.regularSystemFont(10)
+const FONT_LABEL   = Font.regularSystemFont(LABEL_SIZE)
 const FONT_BADGE   = Font.boldSystemFont(11)
 const FONT_NAME    = Font.semiboldSystemFont(NAME_SIZE)
 const FONT_TIME    = Font.semiboldMonospacedSystemFont(TIME_SIZE)
-const FONT_STATE   = Font.semiboldSystemFont(11)
+const FONT_STATE   = Font.semiboldSystemFont(LABEL_SIZE)
 const FONT_MESSAGE = Font.mediumSystemFont(12)
 
 const DF_TIME = new DateFormatter()
@@ -122,7 +128,7 @@ function stopsAway(item)
   return match ? parseInt(match[1]) : null
 }
 
-// what to show for the arrival: a date to count down to, or a short text; order is a sort key in seconds
+// what to show for the arrival: the seconds left, or a short text; order is a sort key in seconds
 function describeArrival(item, now)
 {
   // 0 entering, 1 arrived: the train is at the platform
@@ -149,12 +155,11 @@ function describeArrival(item, now)
     estimate = true
   }
 
-  // a countdown would only count back up from zero, so show the state instead
+  // about to enter the station: the word says more than a few seconds
   if (seconds <= ENTERING_SECONDS)
     return { text: "진입", order: 0 }
 
-  // pad: the countdown starts below 10 minutes, so it will read 7:35 style until it ends
-  return { date: new Date(now.getTime() + seconds * 1000), estimate: estimate, pad: seconds < 600, order: seconds }
+  return { seconds: seconds, estimate: estimate, order: seconds }
 }
 
 function toTrain(item, now)
@@ -165,9 +170,8 @@ function toTrain(item, now)
     direction: item.updnLine,
     express: item.btrainSttus == "급행",
     text: arrival.text,
-    date: arrival.date,
+    seconds: arrival.seconds,
     estimate: arrival.estimate,
-    pad: arrival.pad,
     order: arrival.order,
   }
 }
@@ -181,31 +185,33 @@ function pickTrains(items, now)
     .sort((a, b) => a.order - b.order)
 }
 
-// one list of trains per direction, soonest first
+// one list of trains per direction, soonest first; a direction in EMPTY_CELLS gets none and is marked blank
 async function loadStation(name, now)
 {
+  const blank = DIRECTIONS.map(direction => (EMPTY_CELLS[name] || []).includes(direction))
+
   try
   {
     const trains = pickTrains(await fetchArrivals(name), now)
-    const cells = DIRECTIONS.map(direction => trains.filter(train => train.direction == direction).slice(0, TRAINS_PER_CELL))
-    return { name: name, cells: cells, error: null }
+    const cells = DIRECTIONS.map((direction, i) => blank[i] ? [] : trains.filter(train => train.direction == direction).slice(0, TRAINS_PER_CELL))
+    return { name: name, cells: cells, blank: blank, error: null }
   }
   catch (error)
   {
-    return { name: name, cells: DIRECTIONS.map(direction => []), error: String(error.message) }
+    return { name: name, cells: DIRECTIONS.map(direction => []), blank: blank, error: String(error.message) }
   }
 }
 
-// seconds until the widget should be reloaded: when the soonest countdown ends, at most REFRESH_SECONDS
-// (iOS only treats this as a hint and usually reloads later)
-function refreshDelay(stations, now)
+// seconds until the widget should be reloaded: when the soonest listed train arrives (its time is out of date
+// then), at most REFRESH_SECONDS (iOS only treats this as a hint and usually reloads later)
+function refreshDelay(stations)
 {
   let delay = REFRESH_SECONDS
   for (const station of stations)
     for (const cell of station.cells)
       for (const train of cell)
-        if (train.date != null)
-          delay = Math.min(delay, (train.date - now) / 1000 + 1)
+        if (train.seconds != null)
+          delay = Math.min(delay, train.seconds + 1)
 
   return Math.max(15, delay)
 }
@@ -217,6 +223,13 @@ function timeColor(train)
     return train.estimate ? COLOR_EXPRESS_ESTIMATE : COLOR_EXPRESS
 
   return train.estimate ? COLOR_ESTIMATE : COLOR_TEXT
+}
+
+// the time left as "07:35": minutes and seconds, two digits each
+function remaining(seconds)
+{
+  const total = Math.floor(seconds)
+  return String(Math.floor(total / 60)).padStart(2, "0") + ":" + String(total % 60).padStart(2, "0")
 }
 
 // a 160x20 band: one line of small centered text, or empty
@@ -263,55 +276,42 @@ function addLabels(stack)
   }
 }
 
-// one train: a countdown, or a short word, centered in its 40x20 line
+// one train in its 40x20 line: the time left, or a short word, centered
 function addTime(stack, train)
 {
   const stack_line = stack.addStack()
   stack_line.size = SIZE_LINE
   stack_line.centerAlignContent()
-  stack_line.spacing = 0  // the "0" must sit right against the timer
 
   if (train == null)
     return
 
-  if (train.date != null)
+  stack_line.addSpacer()
+
+  // plain text, a snapshot taken now: it does not tick (a live timer got cut short to "..."); if it ever
+  // outgrows the line, say with a bigger TIME_SIZE, it shrinks instead
+  if (train.seconds != null)
   {
-    const color = timeColor(train)
-    stack_line.addSpacer(1)
-
-    // iOS writes the timer as 7:35 and cannot pad it, so a "0" in front makes it 07:35
-    if (train.pad)
-    {
-      const text_zero = stack_line.addText("0")
-      text_zero.font = FONT_TIME
-      text_zero.textColor = color
-    }
-
-    // iOS keeps counting this down between refreshes (and up again once it passes)
-    // (no minimumScaleFactor: iOS then draws a timer smaller than the "0" in front of it)
-    const date_time = stack_line.addDate(train.date)
-    date_time.applyTimerStyle()
-    date_time.font = FONT_TIME
-    date_time.textColor = color
-    date_time.leftAlignText()
-    date_time.lineLimit = 1
-    stack_line.addSpacer()
+    const text_time = stack_line.addText(remaining(train.seconds))
+    text_time.font = FONT_TIME
+    text_time.textColor = timeColor(train)
+    text_time.lineLimit = 1
+    text_time.minimumScaleFactor = 0.7
   }
   else
   {
-    stack_line.addSpacer()
-
     const text_state = stack_line.addText(train.text)
     text_state.font = FONT_STATE
     text_state.textColor = train.express ? COLOR_EXPRESS : (train.order < 60 ? COLOR_SOON : COLOR_SUB)
     text_state.lineLimit = 1
     text_state.minimumScaleFactor = 0.7
-    stack_line.addSpacer()
   }
+
+  stack_line.addSpacer()
 }
 
-// one direction: TRAINS_PER_CELL lines, soonest first
-function addCell(stack, trains)
+// one direction: TRAINS_PER_CELL lines, soonest first; a blank cell stays empty
+function addCell(stack, trains, blank)
 {
   const stack_cell = stack.addStack()
   stack_cell.size = SIZE_CELL
@@ -320,8 +320,8 @@ function addCell(stack, trains)
 
   for (let i = 0; i < TRAINS_PER_CELL; i++)
   {
-    // a dash when the direction has no train at all
-    const none = i == 0 ? { text: "-", order: 99999 } : null
+    // a dash when the direction has no train at all (but nothing in a blank cell)
+    const none = i == 0 && !blank ? { text: "-", order: 99999 } : null
     addTime(stack_cell, trains[i] || none)
   }
 }
@@ -372,8 +372,7 @@ function addStation(stack, station)
   stack_right.size = SIZE_HALF
   stack_right.spacing = 0
 
-  for (const trains of station.cells)
-    addCell(stack_right, trains)
+  station.cells.forEach((trains, i) => addCell(stack_right, trains, station.blank[i]))
 }
 
 // takes the place of the three rows
@@ -417,7 +416,7 @@ async function buildSmallWidget()
       message = "No trains"
   }
 
-  widget.refreshAfterDate = new Date(now.getTime() + refreshDelay(stations, now) * 1000)
+  widget.refreshAfterDate = new Date(now.getTime() + refreshDelay(stations) * 1000)
 
   // the 160x160 grid, centered in whatever size the widget really is
   widget.addSpacer()
