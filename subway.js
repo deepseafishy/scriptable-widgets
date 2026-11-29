@@ -12,6 +12,9 @@ const STATIONS = ["마곡나루", "등촌", "염창"]
 const LINE = "9"
 const DIRECTIONS = ["상행", "하행"]
 
+// a small widget has a single tap target, the whole widget: tapping it runs this Shortcut
+const REFRESH_SHORTCUT = "Refresh"
+
 const TRAINS_PER_CELL = 2
 const REFRESH_SECONDS = 60
 const FETCH_ROWS = 40         // the API lists every line and direction at the station
@@ -26,32 +29,32 @@ const COLOR_BG       = new Color("242424", 1)
 const COLOR_TEXT     = new Color("FFFFFF", 1)
 const COLOR_SUB      = new Color("808080", 1)
 const COLOR_ESTIMATE = new Color("A0A0A0", 1)
-const COLOR_ICON     = new Color("A0A0A0", 1)
 const COLOR_SOON     = new Color("FFD60A", 1)
 const COLOR_EXPRESS  = new Color("FF453A", 1)
 
+// sizes: a row is [badge + name] then one cell per direction, each cell [tag] [time] per train
+const ROW_HEIGHT  = 16
+const SIZE_BADGE  = new Size(14, 14)
+const SIZE_NAME   = new Size(42, ROW_HEIGHT)
+const SIZE_LEFT   = new Size(58, ROW_HEIGHT * TRAINS_PER_CELL)
+const SIZE_HEADER = new Size(45, 11)
+const SIZE_CELL   = new Size(45, ROW_HEIGHT * TRAINS_PER_CELL)
+const SIZE_TIME   = new Size(45, ROW_HEIGHT)
+const SIZE_TAG    = new Size(10, ROW_HEIGHT)
+const SIZE_TIMER  = new Size(32, ROW_HEIGHT)
+
+// one size for every station name: the longest name has to fit its slot (a Hangul syllable is about 1em wide)
+const NAME_SIZE = Math.min(10, Math.floor(SIZE_NAME.width / Math.max(...STATIONS.map(name => name.length))))
+
 // fonts
 const FONT_UPDATED = Font.regularSystemFont(9)
-const FONT_ICON    = Font.boldSystemFont(12)
 const FONT_HEADER  = Font.regularSystemFont(9)
 const FONT_BADGE   = Font.boldSystemFont(9)
-const FONT_NAME    = Font.semiboldSystemFont(10)
+const FONT_NAME    = Font.semiboldSystemFont(NAME_SIZE)
 const FONT_TAG     = Font.boldSystemFont(9)
-const FONT_TIME    = Font.semiboldMonospacedSystemFont(10.5)
-const FONT_STATE   = Font.semiboldSystemFont(10.5)
+const FONT_TIME    = Font.semiboldMonospacedSystemFont(10)
+const FONT_STATE   = Font.semiboldSystemFont(10)
 const FONT_MESSAGE = Font.mediumSystemFont(12)
-
-// sizes: a row is [badge + name] then one cell per direction, each cell [tag] [timer] per train
-const ROW_HEIGHT  = 16
-const SIZE_ICON   = new Size(14, 14)
-const SIZE_BADGE  = new Size(15, 15)
-const SIZE_NAME   = new Size(37, ROW_HEIGHT)
-const SIZE_LEFT   = new Size(55, ROW_HEIGHT * TRAINS_PER_CELL)
-const SIZE_HEADER = new Size(46, 11)
-const SIZE_CELL   = new Size(46, ROW_HEIGHT * TRAINS_PER_CELL)
-const SIZE_TIME   = new Size(46, ROW_HEIGHT)
-const SIZE_TAG    = new Size(9, ROW_HEIGHT)
-const SIZE_TIMER  = new Size(33, ROW_HEIGHT)
 
 const DF_TIME = new DateFormatter()
 DF_TIME.dateFormat = "HH:mm"
@@ -146,7 +149,8 @@ function describeArrival(item, now)
   if (seconds <= ENTERING_SECONDS)
     return { text: "진입", order: 0 }
 
-  return { date: new Date(now.getTime() + seconds * 1000), estimate: estimate, order: seconds }
+  // pad: the countdown starts below 10 minutes, so it will read 7:35 style until it ends
+  return { date: new Date(now.getTime() + seconds * 1000), estimate: estimate, pad: seconds < 600, order: seconds }
 }
 
 function toTrain(item, now)
@@ -159,6 +163,7 @@ function toTrain(item, now)
     text: arrival.text,
     date: arrival.date,
     estimate: arrival.estimate,
+    pad: arrival.pad,
     order: arrival.order,
   }
 }
@@ -204,12 +209,6 @@ function refreshDelay(stations, now)
 function addTop(stack, now)
 {
   const stack_top = stack.addStack()
-  stack_top.setPadding(0, 6, 0, 6)
-  stack_top.centerAlignContent()
-
-  // blank slot as wide as the icon, so the time stays centered
-  const stack_blank = stack_top.addStack()
-  stack_blank.size = SIZE_ICON
   stack_top.addSpacer()
 
   const text_updated = stack_top.addText("updated " + DF_TIME.string(now))
@@ -217,15 +216,6 @@ function addTop(stack, now)
   text_updated.textColor = COLOR_SUB
 
   stack_top.addSpacer()
-
-  // only a cue: a small widget has a single tap target, the whole widget (widget.url)
-  const stack_icon = stack_top.addStack()
-  stack_icon.size = SIZE_ICON
-  stack_icon.centerAlignContent()
-
-  const text_icon = stack_icon.addText("↻")
-  text_icon.font = FONT_ICON
-  text_icon.textColor = COLOR_ICON
 }
 
 function addHeader(stack)
@@ -260,11 +250,12 @@ function addTime(stack, train)
   const stack_tag = stack_time.addStack()
   stack_tag.size = SIZE_TAG
   stack_tag.centerAlignContent()
-  stack_time.addSpacer(4)
+  stack_time.addSpacer(3)
 
   const stack_timer = stack_time.addStack()
   stack_timer.size = SIZE_TIMER
   stack_timer.centerAlignContent()
+  stack_timer.spacing = 0  // the "0" must sit right against the timer
 
   if (train == null)
     return
@@ -276,21 +267,32 @@ function addTime(stack, train)
     text_tag.textColor = COLOR_EXPRESS
   }
 
-  stack_timer.addSpacer()
-
   if (train.date != null)
   {
+    const color = train.estimate ? COLOR_ESTIMATE : COLOR_TEXT
+
+    // iOS writes the timer as 7:35 and cannot pad it, so a "0" in front makes it 07:35
+    if (train.pad)
+    {
+      const text_zero = stack_timer.addText("0")
+      text_zero.font = FONT_TIME
+      text_zero.textColor = color
+    }
+
     // iOS keeps counting this down between refreshes (and up again once it passes)
     const date_timer = stack_timer.addDate(train.date)
     date_timer.applyTimerStyle()
     date_timer.font = FONT_TIME
-    date_timer.textColor = train.estimate ? COLOR_ESTIMATE : COLOR_TEXT
-    date_timer.rightAlignText()
+    date_timer.textColor = color
+    date_timer.leftAlignText()
     date_timer.lineLimit = 1
     date_timer.minimumScaleFactor = 0.7
+    stack_timer.addSpacer()
   }
   else
   {
+    stack_timer.addSpacer()
+
     const text_state = stack_timer.addText(train.text)
     text_state.font = FONT_STATE
     text_state.textColor = train.order < 60 ? COLOR_SOON : COLOR_SUB
@@ -335,8 +337,9 @@ function addStation(stack, station)
     text_badge.lineLimit = 1
     text_badge.minimumScaleFactor = 0.6
   }
-  stack_left.addSpacer(3)
+  stack_left.addSpacer(2)
 
+  // no scaling here: every name keeps the same size
   const stack_name = stack_left.addStack()
   stack_name.size = SIZE_NAME
   stack_name.centerAlignContent()
@@ -345,7 +348,6 @@ function addStation(stack, station)
   text_name.font = FONT_NAME
   text_name.textColor = COLOR_TEXT
   text_name.lineLimit = 1
-  text_name.minimumScaleFactor = 0.8
   stack_name.addSpacer()
 
   for (const trains of station.cells)
@@ -376,9 +378,7 @@ async function buildSmallWidget()
   const widget = new ListWidget()
   widget.backgroundColor = COLOR_BG
   widget.setPadding(10, 4, 8, 4)
-
-  // tapping a small widget can only open one URL: this one re-runs the script
-  widget.url = URLScheme.forRunningScript()
+  widget.url = "shortcuts://run-shortcut?name=" + encodeURIComponent(REFRESH_SHORTCUT)
 
   const now = new Date()
 
