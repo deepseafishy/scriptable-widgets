@@ -51,8 +51,8 @@ const SIZE_NAME  = new Size(49, 40)
 // one size for every station name: the longest name has to fit its slot (a Hangul syllable is about 1em wide)
 const NAME_SIZE = Math.min(11, Math.floor(SIZE_NAME.width / Math.max(...STATIONS.map(name => name.length))))
 
-// the times left use this size
-const TIME_SIZE = 10
+// the times left use this size: five monospaced characters are 3 * size points wide, in a 40pt line (13 is the most)
+const TIME_SIZE = 12
 
 // the 하행 / 상행 labels and the 진입 / 도착 words share this size
 const LABEL_SIZE = 10
@@ -232,6 +232,38 @@ function remaining(seconds)
   return String(Math.floor(total / 60)).padStart(2, "0") + ":" + String(total % 60).padStart(2, "0")
 }
 
+// how wide the text is in points, estimated: every character of a monospaced font is 0.6em, a Hangul syllable
+// about 1em, anything else in the system font less (0.5em is rough; it only matters for centering)
+function textWidth(text, size, monospaced)
+{
+  let em = 0
+  for (const char of text)
+    em += monospaced ? 0.6 : (/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]/.test(char) ? 1 : 0.5)
+
+  return em * size
+}
+
+// adds text centered in a stack `width` wide, between two fixed spacers and not two flexible ones: a flexible
+// spacer keeps about 8pt free on iOS, so a 40pt line left its text only 24pt (the time shrank, and a 12pt one
+// ended in "..."). These spacers are as long as the centering needs, from the estimated width of the text.
+function addCentered(stack, width, text, font, size, monospaced)
+{
+  const gap = (width - textWidth(text, size, monospaced)) / 2
+
+  if (gap > 0)
+    stack.addSpacer(gap)
+
+  const text_centered = stack.addText(text)
+  text_centered.font = font
+  text_centered.lineLimit = 1
+  text_centered.minimumScaleFactor = 0.5  // if the estimate is short, shrink the text instead of "..."
+
+  if (gap > 0)
+    stack.addSpacer(gap)
+
+  return text_centered
+}
+
 // a 160x20 band: one line of small centered text, or empty
 function addBand(stack, text)
 {
@@ -266,13 +298,9 @@ function addLabels(stack)
     const stack_label = stack_labels.addStack()
     stack_label.size = new Size(SIZE_CELL.width, SIZE_BAND.height)
     stack_label.centerAlignContent()
-    stack_label.addSpacer()
 
-    const text_label = stack_label.addText(direction)
-    text_label.font = FONT_LABEL
+    const text_label = addCentered(stack_label, SIZE_CELL.width, direction, FONT_LABEL, LABEL_SIZE, false)
     text_label.textColor = COLOR_SUB
-
-    stack_label.addSpacer()
   }
 }
 
@@ -286,28 +314,17 @@ function addTime(stack, train)
   if (train == null)
     return
 
-  stack_line.addSpacer()
-
-  // plain text, a snapshot taken now: it does not tick (a live timer got cut short to "..."); if it ever
-  // outgrows the line, say with a bigger TIME_SIZE, it shrinks instead
+  // plain text, a snapshot taken now: it does not tick (a live timer got cut short to "...")
   if (train.seconds != null)
   {
-    const text_time = stack_line.addText(remaining(train.seconds))
-    text_time.font = FONT_TIME
+    const text_time = addCentered(stack_line, SIZE_LINE.width, remaining(train.seconds), FONT_TIME, TIME_SIZE, true)
     text_time.textColor = timeColor(train)
-    text_time.lineLimit = 1
-    text_time.minimumScaleFactor = 0.7
   }
   else
   {
-    const text_state = stack_line.addText(train.text)
-    text_state.font = FONT_STATE
+    const text_state = addCentered(stack_line, SIZE_LINE.width, train.text, FONT_STATE, LABEL_SIZE, false)
     text_state.textColor = train.express ? COLOR_EXPRESS : (train.order < 60 ? COLOR_SOON : COLOR_SUB)
-    text_state.lineLimit = 1
-    text_state.minimumScaleFactor = 0.7
   }
-
-  stack_line.addSpacer()
 }
 
 // one direction: TRAINS_PER_CELL lines, soonest first; a blank cell stays empty
